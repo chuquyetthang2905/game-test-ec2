@@ -1,0 +1,17 @@
+{
+  "name": "olympus-vs-rome-arena",
+  "version": "1.0.0",
+  "description": "Fun multiplayer 2D arena game: Greece vs Rome — pick up skills and throw them at each other!",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "socket.io": "^4.7.5"
+  },
+  "engines": {
+    "node": ">=14.0.0"
+  }
+}

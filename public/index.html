@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>⚔️ Đại Chiến Cổ Đại — Đấu Trường Ném Skill</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- Main Game Canvas -->
+  <canvas id="gameCanvas"></canvas>
+
+  <!-- Character Creation Modal -->
+  <div id="lobbyOverlay" class="overlay">
+    <div class="lobby-card">
+      <div class="lobby-header">
+        <h1>⚔️ ĐẠI CHIẾN CỔ ĐẠI 🏛️</h1>
+        <p class="subtitle">Chọn nguồn gốc (Hy Lạp, La Mã, Ai Cập, Viking), nhặt skill trên map rồi ném nhau tung nóc!</p>
+      </div>
+
+      <div class="lobby-body">
+        <!-- Left: Preview & Name -->
+        <div class="creator-left">
+          <div class="preview-box">
+            <canvas id="previewCanvas" width="160" height="160"></canvas>
+            <div id="previewTag" class="preview-tag">Hy Lạp</div>
+          </div>
+
+          <label class="field-label" for="playerName">Tên nhân vật</label>
+          <div class="name-row">
+            <input id="playerName" type="text" maxlength="18" placeholder="VD: Zeus Đẹp Trai..." autocomplete="off" />
+            <button id="randomNameBtn" type="button" title="Tên ngẫu nhiên">🎲</button>
+          </div>
+
+          <label class="field-label">Màu áo choàng</label>
+          <div class="color-picker" id="colorPicker">
+            <button type="button" class="swatch active" data-color="#29b6f6" style="background:#29b6f6"></button>
+            <button type="button" class="swatch" data-color="#ef5350" style="background:#ef5350"></button>
+            <button type="button" class="swatch" data-color="#66bb6a" style="background:#66bb6a"></button>
+            <button type="button" class="swatch" data-color="#ffa726" style="background:#ffa726"></button>
+            <button type="button" class="swatch" data-color="#ab47bc" style="background:#ab47bc"></button>
+            <button type="button" class="swatch" data-color="#ec407a" style="background:#ec407a"></button>
+            <button type="button" class="swatch" data-color="#26c6da" style="background:#26c6da"></button>
+          </div>
+        </div>
+
+        <!-- Right: Origin Choice -->
+        <div class="creator-right">
+          <label class="field-label">Chọn nguồn gốc</label>
+          <div class="origin-grid">
+            <div class="origin-card selected" data-origin="greece">
+              <div class="origin-badge">🏛️</div>
+              <div class="origin-info">
+                <h3>Hy Lạp <span class="tag-pill greece">Nhanh nhẹn</span></h3>
+                <p class="origin-stats">❤️ 100 HP • ⚡ Chạy nhanh</p>
+                <div class="origin-skill">
+                  <strong>⚡ Sét Zeus</strong>
+                  <span>Bắn siêu nhanh, choáng nhẹ.</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="origin-card" data-origin="rome">
+              <div class="origin-badge">🛡️</div>
+              <div class="origin-info">
+                <h3>La Mã <span class="tag-pill rome">Cứng cáp</span></h3>
+                <p class="origin-stats">❤️ 115 HP • 💪 Đẩy lùi mạnh</p>
+                <div class="origin-skill">
+                  <strong>🗡️ Lao Pilum</strong>
+                  <span>Sát thương cao, hất văng xa.</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="origin-card" data-origin="egypt">
+              <div class="origin-badge">🏺</div>
+              <div class="origin-info">
+                <h3>Ai Cập <span class="tag-pill egypt">Phép thuật</span></h3>
+                <p class="origin-stats">❤️ 105 HP • 🌪️ Nổ lan AoE</p>
+                <div class="origin-skill">
+                  <strong>🌪️ Bão Cát Anubis</strong>
+                  <span>Xoáy cát nổ lan + choáng nhẹ.</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="origin-card" data-origin="viking">
+              <div class="origin-badge">🪓</div>
+              <div class="origin-info">
+                <h3>Viking <span class="tag-pill viking">Siêu trâu</span></h3>
+                <p class="origin-stats">❤️ 125 HP • 💥 Nảy tường</p>
+                <div class="origin-skill">
+                  <strong>🪓 Rìu Bão Tố</strong>
+                  <span>Sát thương cực đại, nảy 1 lần.</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="controls-hint">
+            <span><strong>WASD / Mũi tên</strong>: Di chuyển</span>
+            <span><strong>Chuột trái</strong>: Ném skill nhặt được</span>
+            <span><strong>Chuột phải / Space</strong>: Skill nguồn gốc</span>
+          </div>
+
+          <button id="playBtn" class="play-btn" type="button">Vào Đấu Trường! ⚔️</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- In-Game HUD -->
+  <div id="hud" class="hud hidden">
+    <!-- Top Left: Player Status -->
+    <div class="hud-panel hud-top-left">
+      <div class="player-meta">
+        <span id="hudOriginIcon">🏛️</span>
+        <span id="hudName">Chiến Binh</span>
+        <span class="score-pill">🏆 <span id="hudScore">0</span></span>
+      </div>
+      <div class="hp-bar-wrap">
+        <div id="hudHpBar" class="hp-bar-fill"></div>
+        <span id="hudHpText" class="hp-bar-text">100 / 100</span>
+      </div>
+    </div>
+
+    <!-- Top Center: Kill Feed -->
+    <div id="killFeed" class="kill-feed"></div>
+
+    <!-- Top Right: Leaderboard & Controls -->
+    <div class="hud-panel hud-top-right">
+      <div class="lb-header">
+        <span>🏆 Bảng Xếp Hạng</span>
+        <button id="muteBtn" class="icon-btn" type="button" title="Bật/Tắt âm thanh">🔊</button>
+      </div>
+      <ul id="leaderboard" class="leaderboard-list"></ul>
+    </div>
+
+    <!-- Bottom Center: Skill Slots -->
+    <div class="hud-skills">
+      <div id="pickupSlot" class="skill-slot empty">
+        <div class="skill-key">Chuột Trái</div>
+        <div id="pickupEmoji" class="skill-emoji">❓</div>
+        <div id="pickupLabel" class="skill-name">Nhặt skill trên map</div>
+        <div id="pickupCharges" class="skill-charges"></div>
+      </div>
+
+      <div id="originSlot" class="skill-slot ready">
+        <div class="skill-key">Chuột Phải / Space</div>
+        <div id="originEmoji" class="skill-emoji">⚡</div>
+        <div id="originLabel" class="skill-name">Sét Zeus</div>
+        <div id="originCdOverlay" class="cd-overlay"></div>
+      </div>
+    </div>
+
+    <!-- Respawn Banner -->
+    <div id="respawnBanner" class="respawn-banner hidden">
+      💥 Bạn đã bị ném bay màu! Đang hồi sinh...
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
