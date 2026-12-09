@@ -26,7 +26,7 @@ const MAP_HEIGHT = 1400;
 const PLAYER_RADIUS = 24;
 const TICK_RATE = 45;
 const DT = 1 / TICK_RATE;
-const MAX_PICKUPS = 14;
+const MAX_PICKUPS = 16;
 const MIN_TOTAL_FIGHTERS = 5;
 
 const ORIGINS = {
@@ -38,7 +38,7 @@ const ORIGINS = {
     speed: 275,
     skillId: 'zeus_bolt',
     skillName: 'Sét Zeus',
-    skillCooldown: 2800,
+    skillCooldown: 1200,
   },
   rome: {
     id: 'rome',
@@ -48,7 +48,7 @@ const ORIGINS = {
     speed: 255,
     skillId: 'roman_pilum',
     skillName: 'Lao Pilum',
-    skillCooldown: 3000,
+    skillCooldown: 1400,
   },
   egypt: {
     id: 'egypt',
@@ -58,7 +58,7 @@ const ORIGINS = {
     speed: 265,
     skillId: 'sandstorm',
     skillName: 'Bão Cát Anubis',
-    skillCooldown: 3100,
+    skillCooldown: 1600,
   },
   viking: {
     id: 'viking',
@@ -68,7 +68,7 @@ const ORIGINS = {
     speed: 250,
     skillId: 'viking_axe',
     skillName: 'Rìu Bão Tố',
-    skillCooldown: 2900,
+    skillCooldown: 1450,
   },
 };
 
@@ -128,6 +128,36 @@ const PICKUP_SKILLS = {
     spread: 3,
     ttl: 2.1,
     hitText: 'ÁI CHÀ!',
+  },
+  gun: {
+    id: 'gun',
+    name: 'Súng Liên Thanh',
+    emoji: '🔫',
+    color: '#ffca28',
+    charges: 5,
+    burst: 3,
+    burstDelayMs: 75,
+    speed: 920,
+    radius: 7,
+    damage: 11,
+    knockback: 140,
+    ttl: 1.0,
+    hitText: 'PẰNG!',
+  },
+  mega_rocket: {
+    id: 'mega_rocket',
+    name: 'Tên Lửa Đùng Đùng',
+    emoji: '🚀',
+    color: '#ff1744',
+    charges: 1,
+    speed: 510,
+    radius: 18,
+    damage: 34,
+    knockback: 720,
+    aoeRadius: 165,
+    chainExplosions: 7,
+    ttl: 1.55,
+    hitText: 'ĐÙNG!!',
   },
 };
 
@@ -412,13 +442,14 @@ function maintainBots() {
 
 maintainBots();
 
-function fireSkill(player, skillCfg, angle) {
+function spawnProjectileWave(player, skillCfg, angle) {
   const spreadCount = skillCfg.spread || 1;
   const spreadStep = 0.22;
   const startOffset = -((spreadCount - 1) * spreadStep) / 2;
 
   for (let i = 0; i < spreadCount; i++) {
-    const a = angle + startOffset + i * spreadStep;
+    const jitter = skillCfg.burst ? (Math.random() - 0.5) * 0.09 : 0;
+    const a = angle + startOffset + i * spreadStep + jitter;
     const spawnDist = PLAYER_RADIUS + skillCfg.radius + 4;
     projectiles.push({
       id: nextProjectileId++,
@@ -432,6 +463,7 @@ function fireSkill(player, skillCfg, angle) {
       damage: skillCfg.damage,
       knockback: skillCfg.knockback,
       aoeRadius: skillCfg.aoeRadius || 0,
+      chainExplosions: skillCfg.chainExplosions || 0,
       stunMs: skillCfg.stunMs || 0,
       bouncesLeft: skillCfg.bounces || 0,
       hitText: skillCfg.hitText || 'BONK!',
@@ -440,7 +472,20 @@ function fireSkill(player, skillCfg, angle) {
     });
   }
 
-  io.emit('sfx', { type: 'throw', skillId: skillCfg.id, x: Math.round(player.x), y: Math.round(player.y) });
+  const sfxType = skillCfg.id === 'gun' ? 'gun' : skillCfg.id === 'mega_rocket' ? 'rocket' : 'throw';
+  io.emit('sfx', { type: sfxType, skillId: skillCfg.id, x: Math.round(player.x), y: Math.round(player.y) });
+}
+
+function fireSkill(player, skillCfg, angle) {
+  const burstCount = skillCfg.burst || 1;
+  const delayMs = skillCfg.burstDelayMs || 80;
+  spawnProjectileWave(player, skillCfg, angle);
+  for (let b = 1; b < burstCount; b++) {
+    setTimeout(() => {
+      if (!players[player.id] || !players[player.id].alive || players[player.id].paused) return;
+      spawnProjectileWave(players[player.id], skillCfg, players[player.id].angle);
+    }, b * delayMs);
+  }
 }
 
 function applyHit(target, attacker, proj, hitAngle) {
@@ -702,7 +747,13 @@ function gameTick() {
     pr.y += pr.vy * DT;
     pr.ttl -= DT;
 
-    let remove = pr.ttl <= 0;
+    let remove = false;
+    if (pr.ttl <= 0) {
+      if (pr.chainExplosions > 0) {
+        triggerAoE(pr);
+      }
+      remove = true;
+    }
 
     // Wall collision / bounce
     if (!remove) {
@@ -714,16 +765,18 @@ function gameTick() {
           pr.bouncesLeft--;
           bounced = true;
         } else {
+          if (pr.aoeRadius > 0) triggerAoE(pr);
           remove = true;
         }
       }
-      if (pr.y - pr.r < 0 || pr.y + pr.r > MAP_HEIGHT) {
+      if (!remove && (pr.y - pr.r < 0 || pr.y + pr.r > MAP_HEIGHT)) {
         if (pr.bouncesLeft > 0) {
           pr.vy = -pr.vy;
           pr.y = Math.max(pr.r, Math.min(MAP_HEIGHT - pr.r, pr.y));
           pr.bouncesLeft--;
           bounced = true;
         } else {
+          if (pr.aoeRadius > 0) triggerAoE(pr);
           remove = true;
         }
       }
@@ -826,8 +879,11 @@ function gameTick() {
   });
 }
 
-function triggerAoE(proj) {
+const BOOM_WORDS = ['ĐÙNG!!', 'BÙM!!', 'NỔ TUNG!!', 'TOANG!!', 'OÀNH!!'];
+
+function triggerAoE(proj, isSubBoom = false) {
   const attacker = players[proj.ownerId];
+  const isMega = proj.chainExplosions > 0 || isSubBoom;
   io.emit('hitEffect', {
     x: Math.round(proj.x),
     y: Math.round(proj.y),
@@ -835,7 +891,12 @@ function triggerAoE(proj) {
     text: proj.hitText,
     damage: 0,
     aoeRadius: proj.aoeRadius,
+    megaBoom: isMega,
+    screenFlash: isMega,
   });
+  if (isMega) {
+    io.emit('sfx', { type: 'boom', x: Math.round(proj.x), y: Math.round(proj.y) });
+  }
   for (const id of Object.keys(players)) {
     const target = players[id];
     if (id === proj.ownerId || !target.alive) continue;
@@ -845,6 +906,37 @@ function triggerAoE(proj) {
     if (dist <= proj.aoeRadius + PLAYER_RADIUS) {
       const hitAngle = Math.atan2(dy, dx);
       applyHit(target, attacker, { ...proj, aoeRadius: 0 }, hitAngle);
+    }
+  }
+
+  // Chain explosions across the screen!
+  if (proj.chainExplosions > 0) {
+    const count = proj.chainExplosions;
+    const cx = proj.x;
+    const cy = proj.y;
+    for (let i = 0; i < count; i++) {
+      setTimeout(() => {
+        const a = Math.random() * Math.PI * 2;
+        const dist = 70 + Math.random() * 310;
+        const bx = Math.max(60, Math.min(MAP_WIDTH - 60, cx + Math.cos(a) * dist));
+        const by = Math.max(60, Math.min(MAP_HEIGHT - 60, cy + Math.sin(a) * dist));
+        triggerAoE(
+          {
+            ownerId: proj.ownerId,
+            skillId: proj.skillId,
+            x: bx,
+            y: by,
+            damage: 16,
+            knockback: 460,
+            aoeRadius: 120,
+            chainExplosions: 0,
+            stunMs: 250,
+            hitText: BOOM_WORDS[i % BOOM_WORDS.length],
+            color: i % 2 === 0 ? '#ff3d00' : '#ffab00',
+          },
+          true
+        );
+      }, (i + 1) * 135);
     }
   }
 }

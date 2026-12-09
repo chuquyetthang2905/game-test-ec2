@@ -64,6 +64,7 @@
   const bushWiggles = new Map();
 
   const camera = { x: 1000, y: 700, shake: 0 };
+  let screenFlash = 0;
   const input = { targetX: null, targetY: null, angle: 0 };
   let leftMouseDown = false;
   let mouseX = window.innerWidth / 2;
@@ -124,9 +125,39 @@
     }
   }
 
-  // ========================
-  // LOBBY UI LOGIC
-  // ========================
+  function playExplosion() {
+    if (muted || !audioCtx) return;
+    try {
+      // Deep bass thump
+      playTone(130, 32, 0.36, 'sawtooth', 0.2);
+      // White noise blast
+      const bufSize = Math.floor(audioCtx.sampleRate * 0.28);
+      const buf = audioCtx.createBuffer(1, bufSize, audioCtx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < bufSize; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufSize * 0.35));
+      }
+      const noise = audioCtx.createBufferSource();
+      noise.buffer = buf;
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 650;
+      const gain = audioCtx.createGain();
+      gain.gain.setValueAtTime(0.22, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.28);
+      noise.connect(filter);
+      filter.connect(gain);
+      gain.connect(audioCtx.destination);
+      noise.start();
+    } catch (e) {
+      // Ignore audio errors
+    }
+  }
+
+  function playGunshot() {
+    if (muted || !audioCtx) return;
+    playTone(760, 140, 0.065, 'square', 0.09);
+  }
   playerNameInput.value = FUNNY_NAMES[Math.floor(Math.random() * FUNNY_NAMES.length)];
 
   randomNameBtn.addEventListener('click', () => {
@@ -291,18 +322,20 @@
   });
 
   socket.on('hitEffect', (ev) => {
-    for (let i = 0; i < 14; i++) {
+    const count = ev.megaBoom ? 28 : 14;
+    for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
-      const sp = 60 + Math.random() * 180;
+      const sp = ev.megaBoom ? 90 + Math.random() * 300 : 60 + Math.random() * 180;
+      const colors = ev.megaBoom ? ['#ff1744', '#ff9100', '#ffee58', '#424242'] : [ev.color || '#ffd54f'];
       particles.push({
         x: ev.x,
         y: ev.y,
         vx: Math.cos(a) * sp,
         vy: Math.sin(a) * sp,
-        r: 4 + Math.random() * 5,
-        color: ev.color || '#ffd54f',
-        life: 0.45 + Math.random() * 0.25,
-        maxLife: 0.7,
+        r: ev.megaBoom ? 6 + Math.random() * 10 : 4 + Math.random() * 5,
+        color: colors[i % colors.length],
+        life: ev.megaBoom ? 0.55 + Math.random() * 0.4 : 0.45 + Math.random() * 0.25,
+        maxLife: ev.megaBoom ? 0.95 : 0.7,
       });
     }
     if (ev.text) {
@@ -311,16 +344,21 @@
         y: ev.y - 24,
         text: ev.damage > 0 ? `${ev.text} -${ev.damage}` : ev.text,
         color: ev.color || '#fff',
-        life: 0.9,
+        big: !!ev.megaBoom,
+        life: ev.megaBoom ? 1.1 : 0.9,
       });
     }
     if (ev.aoeRadius > 0) {
-      aoeRings.push({ x: ev.x, y: ev.y, maxR: ev.aoeRadius, r: 10, color: ev.color, life: 0.35 });
+      aoeRings.push({ x: ev.x, y: ev.y, maxR: ev.aoeRadius, r: 12, color: ev.color, life: ev.megaBoom ? 0.48 : 0.35, maxLife: ev.megaBoom ? 0.48 : 0.35 });
     }
 
-    // Screen shake if close to camera
     const d = Math.hypot(ev.x - camera.x, ev.y - camera.y);
-    if (d < 500) {
+    if (ev.megaBoom) {
+      if (d < 1100) {
+        camera.shake = Math.min(26, camera.shake + 16);
+        screenFlash = Math.min(0.55, screenFlash + 0.36);
+      }
+    } else if (d < 500) {
       camera.shake = Math.min(14, camera.shake + (ev.aoeRadius ? 10 : 5));
       playTone(220, 70, 0.16, 'sawtooth', 0.12);
     }
@@ -328,7 +366,13 @@
 
   socket.on('sfx', (ev) => {
     const d = Math.hypot(ev.x - camera.x, ev.y - camera.y);
-    if (d > 700) return;
+    if (ev.type === 'boom') {
+      if (d < 1200) playExplosion();
+      return;
+    }
+    if (d > 750) return;
+    if (ev.type === 'gun') playGunshot();
+    if (ev.type === 'rocket') playTone(180, 420, 0.25, 'sawtooth', 0.12);
     if (ev.type === 'throw') playTone(380, 180, 0.12, 'triangle', 0.08);
     if (ev.type === 'pickup' && ev.playerId === myId) playTone(520, 880, 0.15, 'sine', 0.12);
     if (ev.type === 'bounce') playTone(300, 520, 0.09, 'sine', 0.07);
@@ -403,7 +447,7 @@
       e.preventDefault();
       ensureAudio();
       emitInputNow();
-      socket.emit('useOriginSkill');
+      socket.emit('throwPickup');
     }
   });
 
@@ -431,13 +475,13 @@
     mouseX = e.clientX;
     mouseY = e.clientY;
     if (e.button === 0) {
-      // Left Click: Move to clicked position
+      // Left Click: Move to clicked dot
       leftMouseDown = true;
       setMoveTargetFromMouse(true);
     } else if (e.button === 2) {
-      // Right Click: Shoot / throw picked-up skill toward cursor
+      // Right Click: Shoot along aim ray (origin skill / basic shot)
       emitInputNow();
-      socket.emit('throwPickup');
+      socket.emit('useOriginSkill');
     }
   });
 
@@ -674,10 +718,37 @@
       c.stroke();
     }
 
-    // Hand holding picked-up skill orb
+    // Hand holding picked-up weapon or skill orb
     const handX = Math.cos(angle) * 26;
     const handY = Math.sin(angle) * 26;
-    if (pickupSkill && config && config.pickupSkills[pickupSkill]) {
+    if (pickupSkill === 'gun') {
+      c.save();
+      c.rotate(angle);
+      c.fillStyle = '#37474f';
+      c.strokeStyle = '#111';
+      c.lineWidth = 2;
+      c.fillRect(14, -4, 24, 8);
+      c.strokeRect(14, -4, 24, 8);
+      c.fillStyle = '#ffca28';
+      c.fillRect(35, -3, 5, 6);
+      c.restore();
+    } else if (pickupSkill === 'mega_rocket') {
+      c.save();
+      c.rotate(angle);
+      c.fillStyle = '#4e342e';
+      c.strokeStyle = '#111';
+      c.lineWidth = 2;
+      c.fillRect(6, -7, 32, 14);
+      c.strokeRect(6, -7, 32, 14);
+      c.fillStyle = '#ff1744';
+      c.beginPath();
+      c.moveTo(38, -7);
+      c.lineTo(48, 0);
+      c.lineTo(38, 7);
+      c.closePath();
+      c.fill();
+      c.restore();
+    } else if (pickupSkill && config && config.pickupSkills[pickupSkill]) {
       const sk = config.pickupSkills[pickupSkill];
       c.fillStyle = sk.color;
       c.beginPath();
@@ -1000,28 +1071,64 @@
       }
     }
 
-    // 5.5 Click-to-Move Target Marker & Ripples
+    // 5.5 Click-to-Move Dot Marker & Ripples (no movement line, just clean focus dot)
     if (joined && me && me.alive && typeof input.targetX === 'number' && typeof input.targetY === 'number') {
-      const pulse = 1 + Math.sin(time * 8) * 0.15;
+      const pulse = 1 + Math.sin(time * 9) * 0.16;
       ctx.save();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-      ctx.lineWidth = 2;
-      ctx.setLineDash([6, 6]);
-      ctx.beginPath();
-      ctx.moveTo(me.rx, me.ry);
-      ctx.lineTo(input.targetX, input.targetY);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
       ctx.strokeStyle = '#c6ff00';
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.arc(input.targetX, input.targetY, 10 * pulse, 0, Math.PI * 2);
       ctx.stroke();
 
       ctx.fillStyle = '#c6ff00';
       ctx.beginPath();
-      ctx.arc(input.targetX, input.targetY, 3.5, 0, Math.PI * 2);
+      ctx.arc(input.targetX, input.targetY, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 5.6 Aiming Ray rotating with mouse cursor (for Right-Click shot & Space super skill)
+    if (joined && me && me.alive && !isPaused) {
+      const hasSuperSkill = !!(me.pickupSkill && config.pickupSkills[me.pickupSkill]);
+      const superCfg = hasSuperSkill ? config.pickupSkills[me.pickupSkill] : null;
+      const aimLen = hasSuperSkill ? 230 : 175;
+      const ax = me.rx + Math.cos(me.angle) * aimLen;
+      const ay = me.ry + Math.sin(me.angle) * aimLen;
+      const startX = me.rx + Math.cos(me.angle) * 30;
+      const startY = me.ry + Math.sin(me.angle) * 30;
+
+      ctx.save();
+      // Special glowing outer beam when a Space super-skill is ready
+      if (hasSuperSkill) {
+        ctx.strokeStyle = superCfg.color + '55';
+        ctx.lineWidth = 10;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.lineTo(ax, ay);
+        ctx.stroke();
+      }
+
+      // Crisp aiming line following mouse
+      ctx.strokeStyle = hasSuperSkill ? superCfg.color : 'rgba(255, 255, 255, 0.85)';
+      ctx.lineWidth = hasSuperSkill ? 3 : 2.5;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.moveTo(startX, startY);
+      ctx.lineTo(ax, ay);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Aim arrowhead at tip
+      ctx.translate(ax, ay);
+      ctx.rotate(me.angle);
+      ctx.fillStyle = hasSuperSkill ? superCfg.color : '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(8, 0);
+      ctx.lineTo(-5, -5.5);
+      ctx.lineTo(-5, 5.5);
+      ctx.closePath();
       ctx.fill();
       ctx.restore();
     }
@@ -1120,25 +1227,63 @@
       ctx.save();
       ctx.translate(pr.x, pr.y);
 
-      // Glow trail
-      ctx.fillStyle = pr.color + '55';
-      ctx.beginPath();
-      ctx.arc(-pr.vx * 0.02, -pr.vy * 0.02, pr.r * 1.1, 0, Math.PI * 2);
-      ctx.fill();
+      if (pr.skillId === 'gun') {
+        const a = Math.atan2(pr.vy, pr.vx);
+        ctx.rotate(a);
+        ctx.fillStyle = '#fff59d';
+        ctx.strokeStyle = '#ff6f00';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(-6, 0, 14, 4, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (pr.skillId === 'mega_rocket') {
+        const a = Math.atan2(pr.vy, pr.vx);
+        ctx.rotate(a);
+        // Exhaust flame
+        ctx.fillStyle = Math.random() > 0.5 ? '#ff9100' : '#ffee58';
+        ctx.beginPath();
+        ctx.moveTo(-14, -7);
+        ctx.lineTo(-32 - Math.random() * 14, 0);
+        ctx.lineTo(-14, 7);
+        ctx.closePath();
+        ctx.fill();
+        // Rocket body
+        ctx.fillStyle = '#eceff1';
+        ctx.strokeStyle = '#263238';
+        ctx.lineWidth = 2.5;
+        ctx.fillRect(-14, -8, 24, 16);
+        ctx.strokeRect(-14, -8, 24, 16);
+        // Red warhead nose
+        ctx.fillStyle = '#ff1744';
+        ctx.beginPath();
+        ctx.moveTo(10, -8);
+        ctx.lineTo(24, 0);
+        ctx.lineTo(10, 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        // Glow trail
+        ctx.fillStyle = pr.color + '55';
+        ctx.beginPath();
+        ctx.arc(-pr.vx * 0.02, -pr.vy * 0.02, pr.r * 1.1, 0, Math.PI * 2);
+        ctx.fill();
 
-      ctx.fillStyle = pr.color;
-      ctx.strokeStyle = '#fff';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(0, 0, pr.r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+        ctx.fillStyle = pr.color;
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, pr.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
 
-      if (sk) {
-        ctx.font = `${Math.round(pr.r * 1.35)}px sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(sk.emoji, 0, 1);
+        if (sk) {
+          ctx.font = `${Math.round(pr.r * 1.35)}px sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(sk.emoji, 0, 1);
+        }
       }
       ctx.restore();
     }
@@ -1195,8 +1340,8 @@
       ring.life -= dt;
       ring.r += (ring.maxR - ring.r) * Math.min(1, dt * 14);
       ctx.strokeStyle = ring.color;
-      ctx.globalAlpha = Math.max(0, ring.life / 0.35);
-      ctx.lineWidth = 6;
+      ctx.globalAlpha = Math.max(0, ring.life / (ring.maxLife || 0.35));
+      ctx.lineWidth = 7;
       ctx.beginPath();
       ctx.arc(ring.x, ring.y, ring.r, 0, Math.PI * 2);
       ctx.stroke();
@@ -1224,11 +1369,11 @@
       const ft = floatingTexts[i];
       ft.y -= 42 * dt;
       ft.life -= dt;
-      ctx.globalAlpha = Math.max(0, ft.life / 0.9);
-      ctx.font = '900 18px sans-serif';
+      ctx.globalAlpha = Math.max(0, ft.life / (ft.big ? 1.1 : 0.9));
+      ctx.font = ft.big ? '900 28px sans-serif' : '900 18px sans-serif';
       ctx.textAlign = 'center';
       ctx.strokeStyle = '#000';
-      ctx.lineWidth = 4;
+      ctx.lineWidth = ft.big ? 6 : 4;
       ctx.strokeText(ft.text, ft.x, ft.y);
       ctx.fillStyle = ft.color;
       ctx.fillText(ft.text, ft.x, ft.y);
@@ -1237,6 +1382,15 @@
     }
 
     ctx.restore();
+
+    // Full-screen explosion flash!
+    if (screenFlash > 0.01) {
+      ctx.save();
+      ctx.fillStyle = `rgba(255, 160, 40, ${screenFlash})`;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.restore();
+      screenFlash = Math.max(0, screenFlash - dt * 1.9);
+    }
 
     // 11. Minimap (Bottom Right)
     if (joined) {
