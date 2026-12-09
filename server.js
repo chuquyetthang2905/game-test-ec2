@@ -24,7 +24,7 @@ app.get('/health', (req, res) => {
 const MAP_WIDTH = 2000;
 const MAP_HEIGHT = 1400;
 const PLAYER_RADIUS = 24;
-const TICK_RATE = 30;
+const TICK_RATE = 45;
 const DT = 1 / TICK_RATE;
 const MAX_PICKUPS = 14;
 const MIN_TOTAL_FIGHTERS = 5;
@@ -297,6 +297,7 @@ let pickups = [];
 let nextProjectileId = 1;
 let nextPickupId = 1;
 let botCounter = 1;
+let botsEnabled = true;
 
 const BOT_NAMES_BY_ORIGIN = {
   greece: ['Zeus Tập Sự', 'Achilles Ngáo', 'Athena Chill', 'Hercules 2kg'],
@@ -364,6 +365,7 @@ function createPlayer({ id, name, origin, color, isBot = false }) {
     score: 0,
     deaths: 0,
     alive: true,
+    paused: false,
     respawnAt: 0,
     invulnUntil: now + 2000,
     stunUntil: 0,
@@ -385,7 +387,7 @@ function maintainBots() {
   const allIds = Object.keys(players);
   const humanCount = allIds.filter((id) => !players[id].isBot).length;
   const botIds = allIds.filter((id) => players[id].isBot);
-  const desiredBots = Math.max(0, MIN_TOTAL_FIGHTERS - humanCount);
+  const desiredBots = botsEnabled ? Math.max(0, MIN_TOTAL_FIGHTERS - humanCount) : 0;
 
   while (botIds.length < desiredBots) {
     const origin = ORIGIN_KEYS[botCounter % ORIGIN_KEYS.length];
@@ -492,12 +494,12 @@ function updateBotAI(bot, now) {
     return;
   }
 
-  // Find nearest enemy
+  // Find nearest enemy (ignore paused players so bots don't cheap-shot paused humans)
   let nearestEnemy = null;
   let enemyDistSq = Infinity;
   for (const id of Object.keys(players)) {
     const other = players[id];
-    if (other.id === bot.id || !other.alive) continue;
+    if (other.id === bot.id || !other.alive || other.paused) continue;
     const dx = other.x - bot.x;
     const dy = other.y - bot.y;
     const d2 = dx * dx + dy * dy;
@@ -618,7 +620,7 @@ function gameTick() {
     const originCfg = ORIGINS[p.origin];
     let mx = 0;
     let my = 0;
-    if (now >= p.stunUntil) {
+    if (!p.paused && now >= p.stunUntil) {
       if (p.input.up) my -= 1;
       if (p.input.down) my += 1;
       if (p.input.left) mx -= 1;
@@ -635,9 +637,10 @@ function gameTick() {
     p.x += (mx + p.vx) * DT;
     p.y += (my + p.vy) * DT;
 
-    // Knockback friction
-    p.vx *= 0.84;
-    p.vy *= 0.84;
+    // Frame-rate independent knockback friction
+    const damping = Math.pow(0.84, DT * 30);
+    p.vx *= damping;
+    p.vy *= damping;
     if (Math.abs(p.vx) < 2) p.vx = 0;
     if (Math.abs(p.vy) < 2) p.vy = 0;
 
@@ -781,6 +784,7 @@ function gameTick() {
     maxHp: p.maxHp,
     score: p.score,
     alive: p.alive,
+    paused: !!p.paused,
     stunned: now < p.stunUntil,
     invuln: now < p.invulnUntil,
     pickupSkill: p.pickupSkill,
@@ -841,12 +845,18 @@ io.on('connection', (socket) => {
     origins: ORIGINS,
     pickupSkills: PICKUP_SKILLS,
     originSkills: ORIGIN_SKILLS,
+    botsEnabled,
   });
 
-  socket.on('join', ({ name, origin, color } = {}) => {
+  socket.on('join', ({ name, origin, color, botsEnabled: reqBots } = {}) => {
     const cleanOrigin = ORIGINS[origin] ? origin : 'greece';
     const safeName = typeof name === 'string' && name.trim() ? name.trim().slice(0, 18) : 'Chiến Binh';
     const safeColor = typeof color === 'string' && /^#[0-9a-fA-F]{6}$/.test(color) ? color : undefined;
+
+    if (typeof reqBots === 'boolean') {
+      botsEnabled = reqBots;
+      io.emit('settingsUpdate', { botsEnabled });
+    }
 
     players[socket.id] = createPlayer({
       id: socket.id,
@@ -856,12 +866,35 @@ io.on('connection', (socket) => {
       isBot: false,
     });
     maintainBots();
-    socket.emit('joined', { id: socket.id });
+    socket.emit('joined', { id: socket.id, botsEnabled });
+  });
+
+  socket.on('setBots', (enabled) => {
+    if (typeof enabled !== 'boolean') return;
+    botsEnabled = enabled;
+    maintainBots();
+    io.emit('settingsUpdate', { botsEnabled });
+  });
+
+  socket.on('setPaused', (paused) => {
+    const p = players[socket.id];
+    if (!p) return;
+    p.paused = !!paused;
+    if (p.paused) {
+      p.input.up = p.input.down = p.input.left = p.input.right = false;
+    }
+  });
+
+  socket.on('leave', () => {
+    if (players[socket.id]) {
+      delete players[socket.id];
+      maintainBots();
+    }
   });
 
   socket.on('input', (input = {}) => {
     const p = players[socket.id];
-    if (!p) return;
+    if (!p || p.paused) return;
     p.input.up = !!input.up;
     p.input.down = !!input.down;
     p.input.left = !!input.left;
@@ -874,7 +907,7 @@ io.on('connection', (socket) => {
   socket.on('throwPickup', () => {
     const p = players[socket.id];
     const now = Date.now();
-    if (!p || !p.alive || now < p.stunUntil) return;
+    if (!p || !p.alive || p.paused || now < p.stunUntil) return;
     if (!p.pickupSkill || p.pickupCharges <= 0) return;
 
     const cfg = PICKUP_SKILLS[p.pickupSkill];
@@ -889,7 +922,7 @@ io.on('connection', (socket) => {
   socket.on('useOriginSkill', () => {
     const p = players[socket.id];
     const now = Date.now();
-    if (!p || !p.alive || now < p.stunUntil) return;
+    if (!p || !p.alive || p.paused || now < p.stunUntil) return;
     if (now < p.originCooldownUntil) return;
 
     const originCfg = ORIGINS[p.origin];

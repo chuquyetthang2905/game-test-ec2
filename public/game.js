@@ -8,12 +8,21 @@
   const pCtx = previewCanvas.getContext('2d');
 
   const lobbyOverlay = document.getElementById('lobbyOverlay');
+  const pauseOverlay = document.getElementById('pauseOverlay');
   const hud = document.getElementById('hud');
   const playerNameInput = document.getElementById('playerName');
   const randomNameBtn = document.getElementById('randomNameBtn');
   const playBtn = document.getElementById('playBtn');
   const previewTag = document.getElementById('previewTag');
   const muteBtn = document.getElementById('muteBtn');
+  const pauseBtn = document.getElementById('pauseBtn');
+  const resumeBtn = document.getElementById('resumeBtn');
+  const exitBtn = document.getElementById('exitBtn');
+  const lobbyPvpOnly = document.getElementById('lobbyPvpOnly');
+  const settingsPvpOnly = document.getElementById('settingsPvpOnly');
+  const settingsSound = document.getElementById('settingsSound');
+  const modeBadge = document.getElementById('modeBadge');
+  const pvpHint = document.getElementById('pvpHint');
 
   const hudOriginIcon = document.getElementById('hudOriginIcon');
   const hudName = document.getElementById('hudName');
@@ -36,6 +45,8 @@
   let config = null;
   let myId = null;
   let joined = false;
+  let isPaused = false;
+  let botsEnabled = true;
   let selectedOrigin = 'greece';
   let selectedColor = '#29b6f6';
   let muted = false;
@@ -137,18 +148,84 @@
     });
   });
 
+  function syncSoundUI() {
+    muteBtn.textContent = muted ? '🔇' : '🔊';
+    settingsSound.checked = !muted;
+  }
+
+  function syncBotsUI() {
+    const pvpOnly = !botsEnabled;
+    lobbyPvpOnly.checked = pvpOnly;
+    settingsPvpOnly.checked = pvpOnly;
+    modeBadge.textContent = pvpOnly ? '👥 Chỉ đấu với người' : '🤖 Có Bot hỗ trợ';
+  }
+
+  function clearMovementKeys() {
+    input.up = false;
+    input.down = false;
+    input.left = false;
+    input.right = false;
+    if (joined) socket.emit('input', input);
+  }
+
+  function setPaused(paused) {
+    if (!joined) return;
+    isPaused = paused;
+    pauseOverlay.classList.toggle('hidden', !isPaused);
+    if (isPaused) {
+      clearMovementKeys();
+    }
+    socket.emit('setPaused', isPaused);
+  }
+
+  function exitToLobby() {
+    if (!joined) return;
+    clearMovementKeys();
+    isPaused = false;
+    joined = false;
+    myId = null;
+    socket.emit('leave');
+    pauseOverlay.classList.add('hidden');
+    hud.classList.add('hidden');
+    respawnBanner.classList.add('hidden');
+    pvpHint.classList.add('hidden');
+    lobbyOverlay.classList.remove('hidden');
+  }
+
   muteBtn.addEventListener('click', () => {
     muted = !muted;
-    muteBtn.textContent = muted ? '🔇' : '🔊';
+    syncSoundUI();
   });
+
+  settingsSound.addEventListener('change', () => {
+    muted = !settingsSound.checked;
+    syncSoundUI();
+  });
+
+  settingsPvpOnly.addEventListener('change', () => {
+    botsEnabled = !settingsPvpOnly.checked;
+    syncBotsUI();
+    socket.emit('setBots', botsEnabled);
+  });
+
+  lobbyPvpOnly.addEventListener('change', () => {
+    botsEnabled = !lobbyPvpOnly.checked;
+    syncBotsUI();
+  });
+
+  pauseBtn.addEventListener('click', () => setPaused(true));
+  resumeBtn.addEventListener('click', () => setPaused(false));
+  exitBtn.addEventListener('click', exitToLobby);
 
   function joinGame() {
     ensureAudio();
     const name = playerNameInput.value.trim() || 'Chiến Binh';
+    botsEnabled = !lobbyPvpOnly.checked;
     socket.emit('join', {
       name,
       origin: selectedOrigin,
       color: selectedColor,
+      botsEnabled,
     });
   }
 
@@ -162,12 +239,29 @@
   // ========================
   socket.on('config', (cfg) => {
     config = cfg;
+    if (typeof cfg.botsEnabled === 'boolean') {
+      botsEnabled = cfg.botsEnabled;
+      syncBotsUI();
+    }
   });
 
-  socket.on('joined', ({ id }) => {
+  socket.on('settingsUpdate', ({ botsEnabled: srvBots } = {}) => {
+    if (typeof srvBots === 'boolean') {
+      botsEnabled = srvBots;
+      syncBotsUI();
+    }
+  });
+
+  socket.on('joined', ({ id, botsEnabled: srvBots }) => {
     myId = id;
     joined = true;
+    isPaused = false;
+    if (typeof srvBots === 'boolean') {
+      botsEnabled = srvBots;
+      syncBotsUI();
+    }
     lobbyOverlay.classList.add('hidden');
+    pauseOverlay.classList.add('hidden');
     hud.classList.remove('hidden');
   });
 
@@ -262,24 +356,64 @@
   window.addEventListener('resize', resizeCanvas);
   resizeCanvas();
 
+  function updateAimAngle() {
+    const me = renderPlayers.get(myId);
+    if (!me) return;
+    const worldMouseX = camera.x - canvas.width / 2 + mouseX;
+    const worldMouseY = camera.y - canvas.height / 2 + mouseY;
+    input.angle = Math.atan2(worldMouseY - me.ry, worldMouseX - me.rx);
+  }
+
+  function emitInputNow() {
+    if (!joined || isPaused) return;
+    updateAimAngle();
+    socket.emit('input', input);
+  }
+
   function setKey(code, pressed) {
-    if (!joined) return;
-    if (code === 'KeyW' || code === 'ArrowUp') input.up = pressed;
-    if (code === 'KeyS' || code === 'ArrowDown') input.down = pressed;
-    if (code === 'KeyA' || code === 'ArrowLeft') input.left = pressed;
-    if (code === 'KeyD' || code === 'ArrowRight') input.right = pressed;
+    if (!joined || isPaused) return false;
+    let changed = false;
+    if (code === 'KeyW' || code === 'ArrowUp') {
+      if (input.up !== pressed) { input.up = pressed; changed = true; }
+    } else if (code === 'KeyS' || code === 'ArrowDown') {
+      if (input.down !== pressed) { input.down = pressed; changed = true; }
+    } else if (code === 'KeyA' || code === 'ArrowLeft') {
+      if (input.left !== pressed) { input.left = pressed; changed = true; }
+    } else if (code === 'KeyD' || code === 'ArrowRight') {
+      if (input.right !== pressed) { input.right = pressed; changed = true; }
+    } else {
+      return false;
+    }
+    if (changed) emitInputNow();
+    return true;
   }
 
   window.addEventListener('keydown', (e) => {
     if (!joined) return;
-    setKey(e.code, true);
+    if (e.code === 'Escape') {
+      e.preventDefault();
+      setPaused(!isPaused);
+      return;
+    }
+    if (isPaused) return;
+    const handledMove = setKey(e.code, true);
+    if (handledMove && e.code.startsWith('Arrow')) {
+      e.preventDefault();
+    }
     if (e.code === 'Space' || e.code === 'KeyE') {
       e.preventDefault();
       socket.emit('useOriginSkill');
     }
   });
 
-  window.addEventListener('keyup', (e) => setKey(e.code, false));
+  window.addEventListener('keyup', (e) => {
+    if (!joined) return;
+    setKey(e.code, false);
+  });
+
+  window.addEventListener('blur', () => {
+    clearMovementKeys();
+  });
 
   canvas.addEventListener('mousemove', (e) => {
     mouseX = e.clientX;
@@ -287,8 +421,9 @@
   });
 
   canvas.addEventListener('mousedown', (e) => {
-    if (!joined) return;
+    if (!joined || isPaused) return;
     ensureAudio();
+    emitInputNow();
     if (e.button === 0) {
       socket.emit('throwPickup');
     } else if (e.button === 2) {
@@ -298,16 +433,10 @@
 
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
-  // Send input at 30Hz
+  // Send aim/input heartbeat at 30Hz (movement key transitions already emit immediately!)
   setInterval(() => {
-    if (!joined) return;
-    const me = renderPlayers.get(myId);
-    if (me) {
-      const worldMouseX = camera.x - canvas.width / 2 + mouseX;
-      const worldMouseY = camera.y - canvas.height / 2 + mouseY;
-      input.angle = Math.atan2(worldMouseY - me.ry, worldMouseX - me.rx);
-    }
-    socket.emit('input', input);
+    if (!joined || isPaused) return;
+    emitInputNow();
   }, 33);
 
   // ========================
@@ -332,6 +461,7 @@
     hudHpText.textContent = `${me.hp} / ${me.maxHp}`;
 
     respawnBanner.classList.toggle('hidden', me.alive);
+    pvpHint.classList.toggle('hidden', botsEnabled || state.players.length > 1);
 
     // Pickup skill slot
     if (me.pickupSkill && config.pickupSkills[me.pickupSkill]) {
@@ -585,22 +715,79 @@
       });
     }
 
-    // Interpolate players
+    // Predict local player movement smoothly + interpolate remote players
     for (const rp of renderPlayers.values()) {
-      const dx = rp.x - rp.rx;
-      const dy = rp.y - rp.ry;
-      rp.rx += dx * Math.min(1, dt * 16);
-      rp.ry += dy * Math.min(1, dt * 16);
-      if (Math.hypot(dx, dy) > 1.2) {
-        rp.walkPhase += dt * 14;
+      if (rp.id === myId && config && rp.alive && !isPaused && !rp.stunned) {
+        const originCfg = config.origins[rp.origin];
+        const speed = originCfg ? originCfg.speed : 265;
+        let mx = 0;
+        let my = 0;
+        if (input.up) my -= 1;
+        if (input.down) my += 1;
+        if (input.left) mx -= 1;
+        if (input.right) mx += 1;
+
+        if (mx !== 0 || my !== 0) {
+          const len = Math.hypot(mx, my);
+          rp.rx += (mx / len) * speed * dt;
+          rp.ry += (my / len) * speed * dt;
+          rp.walkPhase += dt * 15;
+        }
+
+        // Clamp to map & push out of solid obstacles (matches server physics)
+        const pr = 24;
+        rp.rx = Math.max(pr, Math.min(config.map.width - pr, rp.rx));
+        rp.ry = Math.max(pr, Math.min(config.map.height - pr, rp.ry));
+        for (const o of config.map.obstacles) {
+          const odx = rp.rx - o.x;
+          const ody = rp.ry - o.y;
+          const minDist = pr + o.r;
+          const d2 = odx * odx + ody * ody;
+          if (d2 < minDist * minDist && d2 > 0.0001) {
+            const d = Math.sqrt(d2);
+            rp.rx += (odx / d) * (minDist - d);
+            rp.ry += (ody / d) * (minDist - d);
+          }
+        }
+
+        // Gentle server reconciliation (instant snap only on large knockback/respawn)
+        const err = Math.hypot(rp.x - rp.rx, rp.y - rp.ry);
+        if (err > 120) {
+          rp.rx = rp.x;
+          rp.ry = rp.y;
+        } else if (err > 1.5) {
+          const pull = Math.min(1, dt * 9);
+          rp.rx += (rp.x - rp.rx) * pull;
+          rp.ry += (rp.y - rp.ry) * pull;
+        }
+
+        // Instant local aim rotation
+        updateAimAngle();
+        rp.angle = input.angle;
+      } else {
+        const dx = rp.x - rp.rx;
+        const dy = rp.y - rp.ry;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 180) {
+          rp.rx = rp.x;
+          rp.ry = rp.y;
+        } else {
+          const lerp = Math.min(1, dt * 20);
+          rp.rx += dx * lerp;
+          rp.ry += dy * lerp;
+        }
+        if (dist > 1.2) {
+          rp.walkPhase += dt * 14;
+        }
       }
     }
 
-    // Update camera
+    // Update camera smoothly
     const me = renderPlayers.get(myId);
     if (me) {
-      camera.x += (me.rx - camera.x) * Math.min(1, dt * 8);
-      camera.y += (me.ry - camera.y) * Math.min(1, dt * 8);
+      const camLerp = Math.min(1, dt * 12);
+      camera.x += (me.rx - camera.x) * camLerp;
+      camera.y += (me.ry - camera.y) * camLerp;
     } else if (config) {
       camera.x = config.map.width / 2 + Math.cos(time * 0.25) * 220;
       camera.y = config.map.height / 2 + Math.sin(time * 0.2) * 140;
@@ -851,7 +1038,7 @@
       ctx.textAlign = 'center';
       ctx.strokeStyle = 'rgba(0,0,0,0.78)';
       ctx.lineWidth = 3;
-      const label = `${originIcon(rp.origin)} ${rp.name}`;
+      const label = `${originIcon(rp.origin)} ${rp.name}${rp.paused ? ' ⏸️' : ''}`;
       ctx.strokeText(label, 0, -8);
       ctx.fillStyle = rp.id === myId ? '#fff176' : '#ffffff';
       ctx.fillText(label, 0, -8);

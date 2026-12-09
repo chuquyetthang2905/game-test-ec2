@@ -99,9 +99,18 @@
 
           <div class="controls-hint">
             <span><strong>WASD / Mũi tên</strong>: Di chuyển</span>
-            <span><strong>Chuột trái</strong>: Ném skill nhặt được</span>
-            <span><strong>Chuột phải / Space</strong>: Skill nguồn gốc</span>
+            <span><strong>Chuột trái</strong>: Ném skill nhặt</span>
+            <span><strong>Chuột phải / Space</strong>: Skill gốc</span>
+            <span><strong>Esc</strong>: Tạm dừng / Cài đặt</span>
           </div>
+
+          <label class="mode-toggle-row" for="lobbyPvpOnly">
+            <div>
+              <strong>👥 Chỉ đấu với người (Không bỏ máy/Bot vào)</strong>
+              <span>Bật nếu bạn muốn phòng chỉ có người chơi thật đấu với nhau</span>
+            </div>
+            <input id="lobbyPvpOnly" type="checkbox" class="toggle-switch" />
+          </label>
 
           <button id="playBtn" class="play-btn" type="button">Vào Đấu Trường! ⚔️</button>
         </div>
@@ -131,9 +140,18 @@
     <div class="hud-panel hud-top-right">
       <div class="lb-header">
         <span>🏆 Bảng Xếp Hạng</span>
-        <button id="muteBtn" class="icon-btn" type="button" title="Bật/Tắt âm thanh">🔊</button>
+        <div class="hud-actions">
+          <button id="muteBtn" class="icon-btn" type="button" title="Bật/Tắt âm thanh">🔊</button>
+          <button id="pauseBtn" class="icon-btn" type="button" title="Tạm dừng / Cài đặt (Esc)">⚙️</button>
+        </div>
       </div>
+      <div id="modeBadge" class="mode-badge">🤖 Có Bot hỗ trợ</div>
       <ul id="leaderboard" class="leaderboard-list"></ul>
+    </div>
+
+    <!-- PvP Alone Hint -->
+    <div id="pvpHint" class="pvp-hint hidden">
+      👥 Chế độ chỉ đấu với người — Đang chờ thêm người chơi vào phòng...
     </div>
 
     <!-- Bottom Center: Skill Slots -->
@@ -156,6 +174,37 @@
     <!-- Respawn Banner -->
     <div id="respawnBanner" class="respawn-banner hidden">
       💥 Bạn đã bị ném bay màu! Đang hồi sinh...
+    </div>
+  </div>
+
+  <!-- Pause & Settings Modal -->
+  <div id="pauseOverlay" class="overlay hidden">
+    <div class="pause-card">
+      <h2>⏸️ TẠM DỪNG & CÀI ĐẶT</h2>
+      <p class="pause-sub">Nhấn <strong>Esc</strong> hoặc nút bên dưới để quay lại đấu trường</p>
+
+      <div class="settings-list">
+        <label class="setting-item" for="settingsPvpOnly">
+          <div>
+            <strong>👥 Chỉ đấu với người (Tắt Bot)</strong>
+            <span>Loại bỏ toàn bộ máy/Bot khỏi bản đồ</span>
+          </div>
+          <input id="settingsPvpOnly" type="checkbox" class="toggle-switch" />
+        </label>
+
+        <label class="setting-item" for="settingsSound">
+          <div>
+            <strong>🔊 Âm thanh hiệu ứng</strong>
+            <span>Bật hoặc tắt tiếng ném skill, va chạm</span>
+          </div>
+          <input id="settingsSound" type="checkbox" class="toggle-switch" checked />
+        </label>
+      </div>
+
+      <div class="pause-actions">
+        <button id="resumeBtn" class="btn-resume" type="button">▶️ Tiếp tục chơi</button>
+        <button id="exitBtn" class="btn-exit" type="button">🚪 Thoát game (Về chọn nhân vật)</button>
+      </div>
     </div>
   </div>
 
