@@ -60,10 +60,12 @@
   const particles = [];
   const floatingTexts = [];
   const aoeRings = [];
+  const clickRipples = [];
   const bushWiggles = new Map();
 
   const camera = { x: 1000, y: 700, shake: 0 };
-  const input = { up: false, down: false, left: false, right: false, angle: 0 };
+  const input = { targetX: null, targetY: null, angle: 0 };
+  let leftMouseDown = false;
   let mouseX = window.innerWidth / 2;
   let mouseY = window.innerHeight / 2;
 
@@ -161,10 +163,9 @@
   }
 
   function clearMovementKeys() {
-    input.up = false;
-    input.down = false;
-    input.left = false;
-    input.right = false;
+    leftMouseDown = false;
+    input.targetX = null;
+    input.targetY = null;
     if (joined) socket.emit('input', input);
   }
 
@@ -356,12 +357,18 @@
   window.addEventListener('resize', resizeCanvas);
   resizeCanvas();
 
+  function screenToWorld(sx, sy) {
+    return {
+      x: camera.x - canvas.width / 2 + sx,
+      y: camera.y - canvas.height / 2 + sy,
+    };
+  }
+
   function updateAimAngle() {
     const me = renderPlayers.get(myId);
     if (!me) return;
-    const worldMouseX = camera.x - canvas.width / 2 + mouseX;
-    const worldMouseY = camera.y - canvas.height / 2 + mouseY;
-    input.angle = Math.atan2(worldMouseY - me.ry, worldMouseX - me.rx);
+    const world = screenToWorld(mouseX, mouseY);
+    input.angle = Math.atan2(world.y - me.ry, world.x - me.rx);
   }
 
   function emitInputNow() {
@@ -370,22 +377,18 @@
     socket.emit('input', input);
   }
 
-  function setKey(code, pressed) {
-    if (!joined || isPaused) return false;
-    let changed = false;
-    if (code === 'KeyW' || code === 'ArrowUp') {
-      if (input.up !== pressed) { input.up = pressed; changed = true; }
-    } else if (code === 'KeyS' || code === 'ArrowDown') {
-      if (input.down !== pressed) { input.down = pressed; changed = true; }
-    } else if (code === 'KeyA' || code === 'ArrowLeft') {
-      if (input.left !== pressed) { input.left = pressed; changed = true; }
-    } else if (code === 'KeyD' || code === 'ArrowRight') {
-      if (input.right !== pressed) { input.right = pressed; changed = true; }
-    } else {
-      return false;
+  function setMoveTargetFromMouse(addRipple) {
+    if (!config) return;
+    const world = screenToWorld(mouseX, mouseY);
+    const pad = 24;
+    const tx = Math.max(pad, Math.min(config.map.width - pad, world.x));
+    const ty = Math.max(pad, Math.min(config.map.height - pad, world.y));
+    input.targetX = tx;
+    input.targetY = ty;
+    if (addRipple) {
+      clickRipples.push({ x: tx, y: ty, r: 6, life: 0.4 });
     }
-    if (changed) emitInputNow();
-    return true;
+    emitInputNow();
   }
 
   window.addEventListener('keydown', (e) => {
@@ -396,47 +399,58 @@
       return;
     }
     if (isPaused) return;
-    const handledMove = setKey(e.code, true);
-    if (handledMove && e.code.startsWith('Arrow')) {
+    if (e.code === 'Space') {
       e.preventDefault();
-    }
-    if (e.code === 'Space' || e.code === 'KeyE') {
-      e.preventDefault();
+      ensureAudio();
+      emitInputNow();
       socket.emit('useOriginSkill');
     }
-  });
-
-  window.addEventListener('keyup', (e) => {
-    if (!joined) return;
-    setKey(e.code, false);
   });
 
   window.addEventListener('blur', () => {
     clearMovementKeys();
   });
 
+  window.addEventListener('mouseup', (e) => {
+    if (e.button === 0) {
+      leftMouseDown = false;
+    }
+  });
+
   canvas.addEventListener('mousemove', (e) => {
     mouseX = e.clientX;
     mouseY = e.clientY;
+    if (joined && !isPaused && leftMouseDown) {
+      setMoveTargetFromMouse(false);
+    }
   });
 
   canvas.addEventListener('mousedown', (e) => {
     if (!joined || isPaused) return;
     ensureAudio();
-    emitInputNow();
+    mouseX = e.clientX;
+    mouseY = e.clientY;
     if (e.button === 0) {
-      socket.emit('throwPickup');
+      // Left Click: Move to clicked position
+      leftMouseDown = true;
+      setMoveTargetFromMouse(true);
     } else if (e.button === 2) {
-      socket.emit('useOriginSkill');
+      // Right Click: Shoot / throw picked-up skill toward cursor
+      emitInputNow();
+      socket.emit('throwPickup');
     }
   });
 
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
-  // Send aim/input heartbeat at 30Hz (movement key transitions already emit immediately!)
+  // Send aim/target heartbeat at 30Hz
   setInterval(() => {
     if (!joined || isPaused) return;
-    emitInputNow();
+    if (leftMouseDown) {
+      setMoveTargetFromMouse(false);
+    } else {
+      emitInputNow();
+    }
   }, 33);
 
   // ========================
@@ -715,23 +729,25 @@
       });
     }
 
-    // Predict local player movement smoothly + interpolate remote players
+    // Predict local player click-to-move smoothly + interpolate remote players
     for (const rp of renderPlayers.values()) {
       if (rp.id === myId && config && rp.alive && !isPaused && !rp.stunned) {
         const originCfg = config.origins[rp.origin];
         const speed = originCfg ? originCfg.speed : 265;
-        let mx = 0;
-        let my = 0;
-        if (input.up) my -= 1;
-        if (input.down) my += 1;
-        if (input.left) mx -= 1;
-        if (input.right) mx += 1;
 
-        if (mx !== 0 || my !== 0) {
-          const len = Math.hypot(mx, my);
-          rp.rx += (mx / len) * speed * dt;
-          rp.ry += (my / len) * speed * dt;
-          rp.walkPhase += dt * 15;
+        if (typeof input.targetX === 'number' && typeof input.targetY === 'number') {
+          const dx = input.targetX - rp.rx;
+          const dy = input.targetY - rp.ry;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 8) {
+            const step = Math.min(dist, speed * dt);
+            rp.rx += (dx / dist) * step;
+            rp.ry += (dy / dist) * step;
+            rp.walkPhase += dt * 15;
+          } else {
+            input.targetX = null;
+            input.targetY = null;
+          }
         }
 
         // Clamp to map & push out of solid obstacles (matches server physics)
@@ -765,6 +781,10 @@
         updateAimAngle();
         rp.angle = input.angle;
       } else {
+        if (rp.id === myId && !rp.alive) {
+          input.targetX = null;
+          input.targetY = null;
+        }
         const dx = rp.x - rp.rx;
         const dy = rp.y - rp.ry;
         const dist = Math.hypot(dx, dy);
@@ -978,6 +998,47 @@
         ctx.arc(o.x, o.y, o.r * 0.65, 0, Math.PI * 2);
         ctx.stroke();
       }
+    }
+
+    // 5.5 Click-to-Move Target Marker & Ripples
+    if (joined && me && me.alive && typeof input.targetX === 'number' && typeof input.targetY === 'number') {
+      const pulse = 1 + Math.sin(time * 8) * 0.15;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.moveTo(me.rx, me.ry);
+      ctx.lineTo(input.targetX, input.targetY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.strokeStyle = '#c6ff00';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(input.targetX, input.targetY, 10 * pulse, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#c6ff00';
+      ctx.beginPath();
+      ctx.arc(input.targetX, input.targetY, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    for (let i = clickRipples.length - 1; i >= 0; i--) {
+      const cr = clickRipples[i];
+      cr.life -= dt;
+      cr.r += 65 * dt;
+      ctx.save();
+      ctx.strokeStyle = '#c6ff00';
+      ctx.globalAlpha = Math.max(0, cr.life / 0.4);
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(cr.x, cr.y, cr.r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+      if (cr.life <= 0) clickRipples.splice(i, 1);
     }
 
     // 6. Skill Pickups

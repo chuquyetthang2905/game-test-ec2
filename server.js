@@ -372,7 +372,7 @@ function createPlayer({ id, name, origin, color, isBot = false }) {
     originCooldownUntil: 0,
     pickupSkill: null,
     pickupCharges: 0,
-    input: { up: false, down: false, left: false, right: false, angle: 0 },
+    input: { up: false, down: false, left: false, right: false, targetX: null, targetY: null, angle: 0 },
     botAI: isBot
       ? {
           wanderAngle: Math.random() * Math.PI * 2,
@@ -471,6 +471,8 @@ function applyHit(target, attacker, proj, hitAngle) {
     target.respawnAt = now + 2200;
     target.pickupSkill = null;
     target.pickupCharges = 0;
+    target.input.targetX = null;
+    target.input.targetY = null;
 
     if (attacker && attacker.id !== target.id) {
       attacker.score += 1;
@@ -621,14 +623,28 @@ function gameTick() {
     let mx = 0;
     let my = 0;
     if (!p.paused && now >= p.stunUntil) {
-      if (p.input.up) my -= 1;
-      if (p.input.down) my += 1;
-      if (p.input.left) mx -= 1;
-      if (p.input.right) mx += 1;
-      if (mx !== 0 || my !== 0) {
-        const len = Math.hypot(mx, my);
-        mx = (mx / len) * originCfg.speed;
-        my = (my / len) * originCfg.speed;
+      if (typeof p.input.targetX === 'number' && typeof p.input.targetY === 'number') {
+        const dx = p.input.targetX - p.x;
+        const dy = p.input.targetY - p.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 8) {
+          const stepSpeed = Math.min(originCfg.speed, dist / DT);
+          mx = (dx / dist) * stepSpeed;
+          my = (dy / dist) * stepSpeed;
+        } else {
+          p.input.targetX = null;
+          p.input.targetY = null;
+        }
+      } else {
+        if (p.input.up) my -= 1;
+        if (p.input.down) my += 1;
+        if (p.input.left) mx -= 1;
+        if (p.input.right) mx += 1;
+        if (mx !== 0 || my !== 0) {
+          const len = Math.hypot(mx, my);
+          mx = (mx / len) * originCfg.speed;
+          my = (my / len) * originCfg.speed;
+        }
       }
       p.angle = p.input.angle;
     }
@@ -882,6 +898,8 @@ io.on('connection', (socket) => {
     p.paused = !!paused;
     if (p.paused) {
       p.input.up = p.input.down = p.input.left = p.input.right = false;
+      p.input.targetX = null;
+      p.input.targetY = null;
     }
   });
 
@@ -899,6 +917,13 @@ io.on('connection', (socket) => {
     p.input.down = !!input.down;
     p.input.left = !!input.left;
     p.input.right = !!input.right;
+    if (typeof input.targetX === 'number' && typeof input.targetY === 'number' && !Number.isNaN(input.targetX) && !Number.isNaN(input.targetY)) {
+      p.input.targetX = Math.max(PLAYER_RADIUS, Math.min(MAP_WIDTH - PLAYER_RADIUS, input.targetX));
+      p.input.targetY = Math.max(PLAYER_RADIUS, Math.min(MAP_HEIGHT - PLAYER_RADIUS, input.targetY));
+    } else if (input.targetX === null || input.targetY === null) {
+      p.input.targetX = null;
+      p.input.targetY = null;
+    }
     if (typeof input.angle === 'number' && !Number.isNaN(input.angle)) {
       p.input.angle = input.angle;
     }
